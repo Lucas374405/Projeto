@@ -1,3 +1,4 @@
+<<<<<<< HEAD
 
 <h1>Gerenciamento de Usuários</h1>
 
@@ -13,15 +14,42 @@
             <th>Matrícula</th>
             <th>Alterar Tipo</th>
             <th>Ações</th>
+=======
+<div class="container">
+
+
+<div class="topo">
+    <h1>Usuários</h1>
+
+    <button type="button" onclick="window.location.href='/'">
+        Cadastrar Novo Usuário
+    </button>
+</div>
+
+<table>
+    <caption>Lista de usuários cadastrados</caption>
+
+    <thead>
+        <tr>
+            <th scope="col">Nome</th>
+            <th scope="col">Email</th>
+            <th scope="col">Idade</th>
+            <th scope="col">Ações</th>
+>>>>>>> 0b2863f2a372a042cc5c1d8997b8d86e0b85c90f
         </tr>
     </thead>
 
     <tbody>
         {{#each usuarios}}
+<<<<<<< HEAD
+=======
+
+>>>>>>> 0b2863f2a372a042cc5c1d8997b8d86e0b85c90f
         <tr>
             <td>{{nome}}</td>
             <td>{{email}}</td>
             <td>{{idade}}</td>
+<<<<<<< HEAD
             <td>{{tipo}}</td>
 
             <td>
@@ -76,14 +104,46 @@
                 </button>
             </td>
         </tr>
+=======
+
+            <td>
+
+    <a href="/usuarios/editar/{{id}}" class="botao editar">
+        Editar
+    </a>
+
+    <form action="/usuarios/remover/{{id}}" method="POST" style="display:inline;">
+        <button type="submit" class="excluir">
+            Excluir
+        </button>
+    </form>
+
+    <button type="button" onclick="entrarSala('{{id}}','{{nome}}')">
+        Ir para Salas
+    </button>
+
+</td>
+        </tr>
+
+>>>>>>> 0b2863f2a372a042cc5c1d8997b8d86e0b85c90f
         {{/each}}
     </tbody>
 </table>
 
+<<<<<<< HEAD
+=======
+
+</div>
+
+>>>>>>> 0b2863f2a372a042cc5c1d8997b8d86e0b85c90f
 <script>
 function entrarSala(id, nome) {
     localStorage.setItem("usuarioId", id);
     localStorage.setItem("usuario", nome);
+<<<<<<< HEAD
+=======
+
+>>>>>>> 0b2863f2a372a042cc5c1d8997b8d86e0b85c90f
     window.location.href = "/batata";
 }
 </script>
