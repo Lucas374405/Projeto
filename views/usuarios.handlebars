@@ -1,0 +1,89 @@
+
+<h1>Gerenciamento de Usuários</h1>
+
+<table class="pure-table pure-table-bordered">
+    <thead>
+        <tr>
+            <th>Nome</th>
+            <th>Email</th>
+            <th>Idade</th>
+            <th>Tipo</th>
+            <th>Telefone</th>
+            <th>Área de atuação</th>
+            <th>Matrícula</th>
+            <th>Alterar Tipo</th>
+            <th>Ações</th>
+        </tr>
+    </thead>
+
+    <tbody>
+        {{#each usuarios}}
+        <tr>
+            <td>{{nome}}</td>
+            <td>{{email}}</td>
+            <td>{{idade}}</td>
+            <td>{{tipo}}</td>
+
+            <td>
+                {{#if Profile.telefone}}
+                    {{Profile.telefone}}
+                {{else}}
+                    Não informado
+                {{/if}}
+            </td>
+
+            <td>
+                {{#if Profile.areaAtuacao}}
+                    {{Profile.areaAtuacao}}
+                {{else}}
+                    Não informado
+                {{/if}}
+            </td>
+
+            <td>
+                {{#if Profile.matricula}}
+                    {{Profile.matricula}}
+                {{else}}
+                    Não informado
+                {{/if}}
+            </td>
+
+            <td>
+                {{#if (eq tipo "professor")}}
+                <form action="/usuarios/alterar-tipo/{{id}}" method="POST">
+                    <input type="hidden" name="tipo" value="coordenador">
+                    <button type="submit">Tornar Coordenador</button>
+                </form>
+                {{else}}
+                <form action="/usuarios/alterar-tipo/{{id}}" method="POST">
+                    <input type="hidden" name="tipo" value="professor">
+                    <button type="submit">Tornar Professor</button>
+                </form>
+                {{/if}}
+            </td>
+
+            <td>
+                <a href="/usuarios/editar/{{id}}" class="botao editar">Editar</a>
+
+                <form action="/usuarios/remover/{{id}}" method="POST"
+                    style="display:inline;"
+                    onsubmit="return confirm('Tem certeza de que deseja excluir permanentemente este usuário?');">
+                    <button type="submit" class="excluir">Excluir</button>
+                </form>
+
+                <button type="button" onclick="entrarSala('{{id}}','{{nome}}')">
+                    Ir para Salas
+                </button>
+            </td>
+        </tr>
+        {{/each}}
+    </tbody>
+</table>
+
+<script>
+function entrarSala(id, nome) {
+    localStorage.setItem("usuarioId", id);
+    localStorage.setItem("usuario", nome);
+    window.location.href = "/batata";
+}
+</script>
