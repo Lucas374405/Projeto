@@ -1,15 +1,25 @@
+
 const express = require("express");
-const sqlite3 = require("sqlite3").verbose();
+const path = require("path");
+const crypto = require("crypto");
 const { engine } = require("express-handlebars");
 const session = require("express-session");
 const bcrypt = require("bcryptjs");
+const {
+    fn,
+    col,
+    where,
+    Op
+} = require("sequelize");
 
 const {
     sequelize,
     Usuario,
+    Room,
     ActivityLog,
     UsageRecord,
-    Profile
+    Profile,
+    Reservation
 } = require("./models");
 
 const registrarAtividade = require("./services/activityLog");
@@ -21,6 +31,71 @@ const {
 
 const app = express();
 
+function verificarLoginAPI(req, res, next) {
+    if (!req.session || !req.session.usuarioId) {
+        return res.status(401).json({
+            sucesso: false,
+            mensagem: "Sua sessão expirou. Faça login novamente.",
+            redirecionar: "/login"
+        });
+    }
+
+    next();
+}
+
+function validarHorario(inicio, fim) {
+    const formato = /^([01]\d|2[0-3]):[0-5]\d$/;
+
+    if (
+        typeof inicio !== "string" ||
+        typeof fim !== "string" ||
+        !formato.test(inicio) ||
+        !formato.test(fim)
+    ) {
+        return false;
+    }
+
+    const [horaInicio, minutoInicio] = inicio.split(":").map(Number);
+    const [horaFim, minutoFim] = fim.split(":").map(Number);
+
+    const totalInicio = horaInicio * 60 + minutoInicio;
+    const totalFim = horaFim * 60 + minutoFim;
+
+    return totalFim > totalInicio;
+}
+
+function validarData(data) {
+    if (
+        typeof data !== "string" ||
+        !/^\d{4}-\d{2}-\d{2}$/.test(data)
+    ) {
+        return false;
+    }
+
+    const [ano, mes, dia] = data.split("-").map(Number);
+
+    const dataVerificada = new Date(ano, mes - 1, dia);
+
+    if (
+        dataVerificada.getFullYear() !== ano ||
+        dataVerificada.getMonth() !== mes - 1 ||
+        dataVerificada.getDate() !== dia
+    ) {
+        return false;
+    }
+
+    const agora = new Date();
+
+    const hoje =
+        `${agora.getFullYear()}-${String(agora.getMonth() + 1).padStart(2, "0")}-${String(agora.getDate()).padStart(2, "0")}`;
+
+    return data >= hoje;
+}
+
+function criarDataReserva(data, horario) {
+    return new Date(`${data}T${horario}:00-03:00`);
+}
+
 app.engine("handlebars", engine({
     helpers: {
         eq: (v1, v2) => v1 === v2
@@ -28,77 +103,30 @@ app.engine("handlebars", engine({
 }));
 
 app.set("view engine", "handlebars");
-app.set("views", "./views");
+app.set("views", path.join(__dirname, "views"));
 
 app.use(express.urlencoded({ extended: true }));
 app.use(express.json());
-app.use(express.static("public"));
+app.use(express.static(path.join(__dirname, "public")));
 
 app.use(session({
-    secret: process.env.SESSION_SECRET || "batata-secret",
+    secret: process.env.SESSION_SECRET ||
+        crypto.randomBytes(32).toString("hex"),
     resave: false,
-    saveUninitialized: false
+    saveUninitialized: false,
+    cookie: {
+        httpOnly: true,
+        sameSite: "lax",
+        secure: process.env.NODE_ENV === "production",
+        maxAge: 1000 * 60 * 60 * 8
+    }
 }));
 
-const db = new sqlite3.Database("./salas.db");
-
-db.serialize(() => {
-    db.run(`
-        CREATE TABLE IF NOT EXISTS salas(
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            nome TEXT,
-            usuario TEXT,
-            horario TEXT
-        )
-    `);
-
-    db.run(`
-        CREATE TABLE IF NOT EXISTS horarios(
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            usuario TEXT,
-            sala TEXT,
-            entrada TEXT,
-            saida TEXT,
-            duracao INTEGER,
-            objetivo TEXT,
-            observacao TEXT
-        )
-    `);
-});
-
-const salasPadrao = [];
-
-for (let i = 1; i <= 16; i++) {
-    salasPadrao.push(`Sala ${i}`);
-}
-
-for (let i = 1; i <= 8; i++) {
-    salasPadrao.push(`Laboratório ${i}`);
-}
-
-db.get("SELECT COUNT(*) AS total FROM salas", (err, row) => {
-    if (!err && row && row.total === 0) {
-        const stmt = db.prepare(
-            "INSERT INTO salas(nome, usuario, horario) VALUES(?, '', '')"
-        );
-
-        salasPadrao.forEach(nome => stmt.run(nome));
-        stmt.finalize();
-    }
-});
-
-(async () => {
-    try {
-        await sequelize.authenticate();
-        await sequelize.sync();
-
-        console.log("Banco Sequelize conectado!");
-    } catch (erro) {
-        console.error("Erro no banco Sequelize:", erro);
-    }
-})();
-
 app.get("/", (req, res) => {
+    res.render("login");
+});
+
+app.get("/login", (req, res) => {
     res.render("login");
 });
 
@@ -107,10 +135,9 @@ app.get("/cadastro", (req, res) => {
 });
 
 app.post("/usuarios", async (req, res) => {
-    console.log("Cadastro recebido:", req.body);
-
     try {
-        const { nome, email, idade, senha, tipo } = req.body;
+        const { nome, idade, senha, tipo } = req.body;
+        const email = String(req.body.email || "").trim().toLowerCase();
 
         if (!nome || !email || !idade || !senha || !tipo) {
             return res.status(400).send("Preencha todos os campos.");
@@ -120,30 +147,30 @@ app.post("/usuarios", async (req, res) => {
             return res.status(400).send("Tipo de usuário inválido.");
         }
 
+        if (!Number.isInteger(Number(idade)) || Number(idade) < 18) {
+            return res.status(400).send("Informe uma idade válida.");
+        }
+
+        if (String(senha).length < 8) {
+            return res.status(400).send(
+                "A senha deve ter pelo menos 8 caracteres."
+            );
+        }
+
         const totalCoordenadores = await Usuario.count({
             where: { tipo: "coordenador" }
         });
 
-        const primeiroCoordenador = totalCoordenadores === 0;
-        const coordenadorLogado = req.session.tipo === "coordenador";
+        const coordenadorLogado =
+            req.session.tipo === "coordenador";
 
         if (
             tipo === "coordenador" &&
-            !primeiroCoordenador &&
+            totalCoordenadores > 0 &&
             !coordenadorLogado
         ) {
             return res.status(403).send(
                 "Somente um coordenador pode cadastrar outro coordenador."
-            );
-        }
-
-        if (Number(idade) < 18 || !Number.isInteger(Number(idade))) {
-            return res.status(400).send("Informe uma idade válida.");
-        }
-
-        if (senha.length < 8) {
-            return res.status(400).send(
-                "A senha deve ter pelo menos 8 caracteres."
             );
         }
 
@@ -160,7 +187,7 @@ app.post("/usuarios", async (req, res) => {
         const senhaCriptografada = await bcrypt.hash(senha, 10);
 
         const usuario = await Usuario.create({
-            nome,
+            nome: nome.trim(),
             email,
             idade: Number(idade),
             senha: senhaCriptografada,
@@ -168,16 +195,19 @@ app.post("/usuarios", async (req, res) => {
             ativo: true
         });
 
-        console.log("Usuário cadastrado:", usuario.email);
-
         if (coordenadorLogado) {
-            await registrarAtividade({
-                userId: req.session.usuarioId,
-                action: "USUARIO_CRIADO",
-                description: `${req.session.usuario} cadastrou ${nome} como ${tipo}.`,
-                entityType: "Usuario",
-                entityId: usuario.id
-            });
+            try {
+                await registrarAtividade({
+                    userId: req.session.usuarioId,
+                    action: "USUARIO_CRIADO",
+                    description:
+                        `${req.session.usuario} cadastrou ${usuario.nome} como ${tipo}.`,
+                    entityType: "Usuario",
+                    entityId: usuario.id
+                });
+            } catch (erro) {
+                console.error("Erro no histórico:", erro);
+            }
 
             return res.redirect("/usuarios");
         }
@@ -186,10 +216,11 @@ app.post("/usuarios", async (req, res) => {
         req.session.usuarioId = usuario.id;
         req.session.tipo = usuario.tipo;
 
-        req.session.save((erro) => {
+        req.session.save(erro => {
             if (erro) {
-                console.error("Erro ao salvar sessão:", erro);
-                return res.status(500).send("Erro ao iniciar sessão.");
+                return res.status(500).send(
+                    "Erro ao iniciar sessão."
+                );
             }
 
             res.redirect("/horario");
@@ -201,25 +232,24 @@ app.post("/usuarios", async (req, res) => {
     }
 });
 
-
 app.get("/usuarios", verificarCoordenador, async (req, res) => {
     try {
         const usuarios = await Usuario.findAll({
             attributes: { exclude: ["senha"] },
             include: [{
                 model: Profile,
-                as: "Profile",
                 attributes: [
                     "telefone",
                     "areaAtuacao",
                     "matricula"
                 ]
             }],
-            raw: true,
-            nest: true
+            order: [["nome", "ASC"]]
         });
 
-        res.render("usuarios", { usuarios });
+        res.render("usuarios", {
+            usuarios: usuarios.map(usuario => usuario.toJSON())
+        });
 
     } catch (erro) {
         console.error(erro);
@@ -227,19 +257,19 @@ app.get("/usuarios", verificarCoordenador, async (req, res) => {
     }
 });
 
-
 app.get("/usuarios/editar/:id", verificarCoordenador, async (req, res) => {
     try {
         const usuario = await Usuario.findByPk(req.params.id, {
-            attributes: { exclude: ["senha"] },
-            raw: true
+            attributes: { exclude: ["senha"] }
         });
 
         if (!usuario) {
             return res.status(404).send("Usuário não encontrado.");
         }
 
-        res.render("editarUsuario", { usuario });
+        res.render("editarUsuario", {
+            usuario: usuario.toJSON()
+        });
 
     } catch (erro) {
         console.error(erro);
@@ -249,10 +279,15 @@ app.get("/usuarios/editar/:id", verificarCoordenador, async (req, res) => {
 
 app.post("/usuarios/editar", verificarCoordenador, async (req, res) => {
     try {
-        const { id, nome, email, idade } = req.body;
+        const { id, nome, idade } = req.body;
+        const email = String(req.body.email || "").trim().toLowerCase();
 
         if (!id || !nome || !email || !idade) {
             return res.status(400).send("Preencha todos os campos.");
+        }
+
+        if (!Number.isInteger(Number(idade)) || Number(idade) < 18) {
+            return res.status(400).send("Informe uma idade válida.");
         }
 
         const usuario = await Usuario.findByPk(id);
@@ -265,32 +300,39 @@ app.post("/usuarios/editar", verificarCoordenador, async (req, res) => {
             where: { email }
         });
 
-        if (emailExistente && Number(emailExistente.id) !== Number(id)) {
-            return res.status(400).send("Este e-mail já está cadastrado.");
+        if (
+            emailExistente &&
+            Number(emailExistente.id) !== Number(id)
+        ) {
+            return res.status(400).send(
+                "Este e-mail já está cadastrado."
+            );
         }
 
-        const dadosAnteriores = {
-            nome: usuario.nome,
-            email: usuario.email,
-            idade: usuario.idade
-        };
+        const nomeAnterior = usuario.nome;
+        const emailAnterior = usuario.email;
 
         await usuario.update({
-            nome,
+            nome: nome.trim(),
             email,
             idade: Number(idade)
         });
 
-        await registrarAtividade({
-            userId: req.session.usuarioId,
-            action: "USUARIO_EDITADO",
-            description: `${req.session.usuario} editou os dados de ${dadosAnteriores.nome}. Nome anterior: ${dadosAnteriores.nome}; novo nome: ${nome}; e-mail anterior: ${dadosAnteriores.email}; novo e-mail: ${email}.`,
-            entityType: "Usuario",
-            entityId: Number(id)
-        });
-
         if (Number(req.session.usuarioId) === Number(id)) {
-            req.session.usuario = nome;
+            req.session.usuario = usuario.nome;
+        }
+
+        try {
+            await registrarAtividade({
+                userId: req.session.usuarioId,
+                action: "USUARIO_EDITADO",
+                description:
+                    `${req.session.usuario} editou os dados de ${nomeAnterior}. Nome anterior: ${nomeAnterior}; novo nome: ${nome}; e-mail anterior: ${emailAnterior}; novo e-mail: ${email}.`,
+                entityType: "Usuario",
+                entityId: Number(id)
+            });
+        } catch (erro) {
+            console.error("Erro no histórico:", erro);
         }
 
         res.redirect("/usuarios");
@@ -327,7 +369,8 @@ app.post("/usuarios/remover/:id", verificarCoordenador, async (req, res) => {
             userId: req.session.usuarioId,
             userName: req.session.usuario,
             action: "USUARIO_EXCLUIDO",
-            description: `${req.session.usuario} excluiu permanentemente a conta de ${nomeUsuario}, e-mail ${emailUsuario}.`,
+            description:
+                `${req.session.usuario} excluiu a conta de ${nomeUsuario}, e-mail ${emailUsuario}.`,
             entityType: "Usuario",
             entityId: Number(idUsuario),
             occurredAt: new Date()
@@ -349,12 +392,20 @@ app.post("/usuarios/remover/:id", verificarCoordenador, async (req, res) => {
             transaction
         });
 
+        await Reservation.update({
+            userId: null,
+            userName: nomeUsuario
+        }, {
+            where: { userId: idUsuario },
+            transaction
+        });
+
         await usuario.destroy({ transaction });
 
         await transaction.commit();
 
         if (excluindoPropriaConta) {
-            return req.session.destroy((erro) => {
+            return req.session.destroy(erro => {
                 if (erro) {
                     return res.status(500).send(
                         "Conta excluída, mas houve erro ao encerrar a sessão."
@@ -412,13 +463,18 @@ app.post("/usuarios/alterar-tipo/:id", verificarCoordenador, async (req, res) =>
 
         await usuario.update({ tipo });
 
-        await registrarAtividade({
-            userId: req.session.usuarioId,
-            action: "TIPO_USUARIO_ALTERADO",
-            description: `${req.session.usuario} alterou o tipo de ${usuario.nome} de ${tipoAnterior} para ${tipo}.`,
-            entityType: "Usuario",
-            entityId: usuario.id
-        });
+        try {
+            await registrarAtividade({
+                userId: req.session.usuarioId,
+                action: "TIPO_USUARIO_ALTERADO",
+                description:
+                    `${req.session.usuario} alterou o tipo de ${usuario.nome} de ${tipoAnterior} para ${tipo}.`,
+                entityType: "Usuario",
+                entityId: usuario.id
+            });
+        } catch (erro) {
+            console.error("Erro no histórico:", erro);
+        }
 
         res.redirect("/usuarios");
 
@@ -428,40 +484,57 @@ app.post("/usuarios/alterar-tipo/:id", verificarCoordenador, async (req, res) =>
     }
 });
 
-app.get("/login", (req, res) => {
-    res.render("login");
-});
-
 app.post("/login", async (req, res) => {
     try {
-        const { email, senha } = req.body;
+        const email = String(req.body.email || "").trim().toLowerCase();
+        const senha = req.body.senha;
+
+        if (!email || !senha) {
+            return res.status(400).send(
+                "Informe o e-mail e a senha."
+            );
+        }
 
         const usuario = await Usuario.findOne({
-            where: { email }
+            where: where(
+                fn("LOWER", fn("TRIM", col("email"))),
+                email
+            )
         });
 
         if (!usuario || !usuario.ativo || !usuario.senha) {
-            return res.status(401).send("E-mail ou senha inválidos.");
+            return res.status(401).send(
+                "E-mail ou senha inválidos."
+            );
         }
 
-        const senhaValida = await bcrypt.compare(senha, usuario.senha);
+        const senhaValida = await bcrypt.compare(
+            senha,
+            usuario.senha
+        );
 
         if (!senhaValida) {
-            return res.status(401).send("E-mail ou senha inválidos.");
+            return res.status(401).send(
+                "E-mail ou senha inválidos."
+            );
         }
 
-        req.session.regenerate((erro) => {
+        req.session.regenerate(erro => {
             if (erro) {
-                return res.status(500).send("Erro ao iniciar sessão.");
+                return res.status(500).send(
+                    "Erro ao iniciar sessão."
+                );
             }
 
             req.session.usuario = usuario.nome;
             req.session.usuarioId = usuario.id;
             req.session.tipo = usuario.tipo;
 
-            req.session.save((erro) => {
-                if (erro) {
-                    return res.status(500).send("Erro ao salvar sessão.");
+            req.session.save(erroSalvar => {
+                if (erroSalvar) {
+                    return res.status(500).send(
+                        "Erro ao salvar sessão."
+                    );
                 }
 
                 res.redirect("/horario");
@@ -475,9 +548,11 @@ app.post("/login", async (req, res) => {
 });
 
 app.post("/logout", (req, res) => {
-    req.session.destroy((erro) => {
+    req.session.destroy(erro => {
         if (erro) {
-            return res.status(500).send("Erro ao encerrar sessão.");
+            return res.status(500).send(
+                "Erro ao encerrar sessão."
+            );
         }
 
         res.redirect("/login");
@@ -526,215 +601,380 @@ app.post("/perfil", verificarLogin, async (req, res) => {
             matricula: req.body.matricula
         });
 
-        console.log("Perfil salvo:", perfil.toJSON());
-
-        return res.redirect(303, "/perfil");
+        res.redirect(303, "/perfil");
 
     } catch (erro) {
-        console.error("ERRO AO SALVAR PERFIL:", erro);
-        res.status(500).send(erro.message);
+        console.error("Erro ao salvar perfil:", erro);
+        res.status(500).send("Erro ao salvar perfil.");
     }
 });
 
-app.post("/sessao/horario", verificarLogin, (req, res) => {
-    req.session.inicio = req.body.inicio;
-    req.session.fim = req.body.fim;
+app.post("/sessao/horario", verificarLoginAPI, (req, res) => {
+    const {
+        objetivo,
+        data,
+        inicio,
+        fim,
+        observacao
+    } = req.body;
 
-    res.sendStatus(200);
+    if (!validarData(data)) {
+        return res.status(400).json({
+            sucesso: false,
+            mensagem: "Data inválida."
+        });
+    }
+
+    if (!validarHorario(inicio, fim)) {
+        return res.status(400).json({
+            sucesso: false,
+            mensagem: "Horário inválido."
+        });
+    }
+
+    const inicioReserva = criarDataReserva(data, inicio);
+    const fimReserva = criarDataReserva(data, fim);
+
+    if (
+        Number.isNaN(inicioReserva.getTime()) ||
+        Number.isNaN(fimReserva.getTime()) ||
+        inicioReserva <= new Date()
+    ) {
+        return res.status(400).json({
+            sucesso: false,
+            mensagem: "O horário escolhido precisa ser futuro."
+        });
+    }
+
+    req.session.data = data;
+    req.session.inicio = inicio;
+    req.session.fim = fim;
+    req.session.objetivo = objetivo || "";
+    req.session.observacao = observacao || "";
+
+    req.session.save(erro => {
+        if (erro) {
+            return res.status(500).json({
+                sucesso: false,
+                mensagem: "Não foi possível salvar os horários."
+            });
+        }
+
+        res.json({
+            sucesso: true,
+            mensagem: "Horário salvo na sessão."
+        });
+    });
 });
 
-app.get("/sessao", verificarLogin, (req, res) => {
+app.get("/sessao", verificarLoginAPI, (req, res) => {
     res.json({
         usuario: req.session.usuario,
         usuarioId: req.session.usuarioId,
         tipo: req.session.tipo,
+        data: req.session.data,
         inicio: req.session.inicio,
-        fim: req.session.fim
+        fim: req.session.fim,
+        objetivo: req.session.objetivo,
+        observacao: req.session.observacao
     });
 });
 
-app.get("/salas", verificarLogin, (req, res) => {
-    db.all("SELECT * FROM salas ORDER BY id", (err, rows) => {
-        if (err) {
-            return res.status(500).send(err.message);
-        }
+app.get("/salas", verificarLoginAPI, async (req, res) => {
+    try {
+        const salas = await Room.findAll({
+            include: [{
+                model: Reservation,
+                where: {
+                    status: "ativa",
+                    endTime: {
+                        [Op.gt]: new Date()
+                    }
+                },
+                required: false,
+                include: [{
+                    model: Usuario,
+                    attributes: ["id", "nome"],
+                    required: false
+                }]
+            }],
+            order: [["id", "ASC"]]
+        });
 
-        res.json(rows);
-    });
-});
+        res.json(salas);
 
-app.post("/reservar", verificarLogin, (req, res) => {
-    const { id } = req.body;
+    } catch (erro) {
+        console.error("Erro ao buscar salas:", erro);
 
-    const usuario = req.session.usuario;
-    const usuarioId = req.session.usuarioId;
-    const inicio = req.session.inicio;
-    const fim = req.session.fim;
-
-    if (!usuario || !inicio || !fim) {
-        return res.status(400).send(
-            "Selecione um horário antes de reservar."
-        );
+        res.status(500).json({
+            sucesso: false,
+            mensagem: "Erro ao buscar salas."
+        });
     }
+});
 
-    db.get(
-        "SELECT * FROM salas WHERE usuario = ?",
-        [usuario],
-        (err, usuarioJaTemSala) => {
+app.post("/reservar", verificarLoginAPI, async (req, res) => {
+    let transaction;
 
-            if (err) {
-                return res.status(500).send("Erro no banco de dados.");
-            }
+    try {
+        const id = Number(req.body.id);
 
-            if (usuarioJaTemSala) {
-                return res.status(400).send(
-                    "Você já possui uma sala reservada."
-                );
-            }
+        if (!Number.isInteger(id) || id <= 0) {
+            return res.status(400).json({
+                sucesso: false,
+                mensagem: "Sala inválida."
+            });
+        }
 
-            db.get(
-                "SELECT * FROM salas WHERE id = ?",
-                [id],
-                (err, sala) => {
+        const data = req.session.data;
+        const inicio = req.session.inicio;
+        const fim = req.session.fim;
 
-                    if (err || !sala) {
-                        return res.status(404).send(
-                            "Sala não encontrada."
-                        );
-                    }
+        if (
+            !validarData(data) ||
+            !validarHorario(inicio, fim)
+        ) {
+            return res.status(400).json({
+                sucesso: false,
+                mensagem: "Selecione uma data e um horário válido antes de reservar."
+            });
+        }
 
-                    if (sala.usuario) {
-                        return res.status(400).send("Sala ocupada.");
-                    }
+        const inicioReserva = criarDataReserva(data, inicio);
+        const fimReserva = criarDataReserva(data, fim);
 
-                    const horario = `${inicio} - ${fim}`;
+        if (
+            inicioReserva <= new Date() ||
+            fimReserva <= inicioReserva
+        ) {
+            return res.status(400).json({
+                sucesso: false,
+                mensagem: "O horário escolhido precisa ser futuro."
+            });
+        }
 
-                    db.run(
-                        "UPDATE salas SET usuario = ?, horario = ? WHERE id = ?",
-                        [usuario, horario, id],
-                        function (err2) {
+        transaction = await sequelize.transaction();
 
-                            if (err2) {
-                                return res.status(500).send(err2.message);
-                            }
+        const usuario = await Usuario.findByPk(req.session.usuarioId, {
+            transaction,
+            lock: transaction.LOCK.UPDATE
+        });
 
-                            db.run(
-                                `INSERT INTO horarios
-                                (usuario, sala, entrada, saida, duracao, objetivo, observacao)
-                                VALUES (?, ?, ?, ?, ?, ?, ?)`,
-                                [usuario, sala.nome, inicio, fim, 0, "Reserva", ""],
-                                async function (err3) {
+        if (!usuario) {
+            await transaction.rollback();
+            transaction = null;
 
-                                    if (err3) {
-                                        return res.status(500).send(err3.message);
-                                    }
+            return res.status(401).json({
+                sucesso: false,
+                mensagem: "Sua conta não foi encontrada. Faça login novamente."
+            });
+        }
 
-                                    try {
-                                        await registrarAtividade({
-                                            userId: usuarioId,
-                                            action: "RESERVA_CRIADA",
-                                            description: `${usuario} reservou ${sala.nome}`,
-                                            entityType: "Sala",
-                                            entityId: Number(id)
-                                        });
+        const sala = await Room.findByPk(id, {
+            transaction,
+            lock: transaction.LOCK.UPDATE
+        });
 
-                                        res.sendStatus(200);
+        if (!sala) {
+            await transaction.rollback();
+            transaction = null;
 
-                                    } catch (erro) {
-                                        console.error(erro);
+            return res.status(404).json({
+                sucesso: false,
+                mensagem: "Sala não encontrada."
+            });
+        }
 
-                                        res.status(500).send(
-                                            "Reserva realizada, mas houve erro ao registrar o histórico."
-                                        );
-                                    }
-                                }
-                            );
-                        }
-                    );
+        const reservaExistente = await Reservation.findOne({
+            where: {
+                userId: req.session.usuarioId,
+                status: "ativa",
+                endTime: {
+                    [Op.gt]: new Date()
                 }
-            );
+            },
+            transaction
+        });
+
+        if (reservaExistente) {
+            await transaction.rollback();
+            transaction = null;
+
+            return res.status(409).json({
+                sucesso: false,
+                mensagem: "Você já possui uma reserva futura ativa. Cancele-a ou aguarde o término antes de reservar outra."
+            });
         }
-    );
-});
 
-app.post("/liberar", verificarLogin, (req, res) => {
-    const { id } = req.body;
-
-    const usuario = req.session.usuario;
-    const usuarioId = req.session.usuarioId;
-    const tipo = req.session.tipo;
-
-    db.get(
-        "SELECT * FROM salas WHERE id = ?",
-        [id],
-        (err, sala) => {
-
-            if (err || !sala) {
-                return res.status(404).send("Sala não encontrada.");
-            }
-
-            if (!sala.usuario) {
-                return res.status(400).send("Essa sala já está livre.");
-            }
-
-            if (
-                tipo !== "coordenador" &&
-                sala.usuario !== usuario
-            ) {
-                return res.status(403).send(
-                    "Você só pode cancelar suas próprias reservas."
-                );
-            }
-
-            const nomeResponsavel = usuario;
-
-            db.run(
-                "UPDATE salas SET usuario = '', horario = '' WHERE id = ?",
-                [id],
-                async (err2) => {
-
-                    if (err2) {
-                        return res.status(500).send(err2.message);
-                    }
-
-                    try {
-                        await registrarAtividade({
-                            userId: usuarioId,
-                            action: "RESERVA_CANCELADA",
-                            description: `${nomeResponsavel} cancelou a reserva de ${sala.nome}, feita por ${sala.usuario}`,
-                            entityType: "Sala",
-                            entityId: Number(id)
-                        });
-
-                        res.sendStatus(200);
-
-                    } catch (erro) {
-                        console.error(erro);
-
-                        res.status(500).send(
-                            "Reserva liberada, mas houve erro ao registrar o histórico."
-                        );
-                    }
+        const conflito = await Reservation.findOne({
+            where: {
+                roomId: id,
+                status: "ativa",
+                startTime: {
+                    [Op.lt]: fimReserva
+                },
+                endTime: {
+                    [Op.gt]: inicioReserva
                 }
-            );
+            },
+            transaction
+        });
+
+        if (conflito) {
+            await transaction.rollback();
+            transaction = null;
+
+            return res.status(409).json({
+                sucesso: false,
+                mensagem: "Essa sala já possui uma reserva nesse horário."
+            });
         }
-    );
+
+        const reserva = await Reservation.create({
+            userId: req.session.usuarioId,
+            userName: req.session.usuario,
+            roomId: id,
+            startTime: inicioReserva,
+            endTime: fimReserva,
+            status: "ativa",
+            purpose: req.session.objetivo || "Reserva de sala",
+            notes: req.session.observacao || ""
+        }, { transaction });
+
+        await transaction.commit();
+        transaction = null;
+
+        try {
+            await registrarAtividade({
+                userId: req.session.usuarioId,
+                action: "RESERVA_CRIADA",
+                description:
+                    `${req.session.usuario} reservou ${sala.name}, em ${data}, das ${inicio} às ${fim}.`,
+                entityType: "Reservation",
+                entityId: reserva.id
+            });
+        } catch (erro) {
+            console.error("Erro ao registrar reserva no histórico:", erro);
+        }
+
+        return res.status(201).json({
+            sucesso: true,
+            mensagem: "Reserva realizada com sucesso.",
+            reserva
+        });
+
+    } catch (erro) {
+        if (transaction && !transaction.finished) {
+            await transaction.rollback();
+        }
+
+        console.error("Erro ao reservar:", erro);
+
+        return res.status(500).json({
+            sucesso: false,
+            mensagem: "Erro ao realizar reserva. Verifique o terminal."
+        });
+    }
 });
 
-app.get("/horarios", verificarLogin, (req, res) => {
-    db.all(
-        "SELECT * FROM horarios ORDER BY id DESC",
-        (err, rows) => {
-            if (err) {
-                return res.status(500).send(err.message);
-            }
+app.post("/liberar", verificarLoginAPI, async (req, res) => {
+    try {
+        const id = Number(req.body.id);
 
-            res.json(rows);
+        if (!Number.isInteger(id) || id <= 0) {
+            return res.status(400).json({
+                sucesso: false,
+                mensagem: "Reserva inválida."
+            });
         }
-    );
+
+        const reserva = await Reservation.findByPk(id);
+
+        if (!reserva || reserva.status !== "ativa") {
+            return res.status(404).json({
+                sucesso: false,
+                mensagem: "Reserva não encontrada ou já cancelada."
+            });
+        }
+
+        const coordenador =
+            req.session.tipo === "coordenador";
+
+        const donoDaReserva =
+            Number(reserva.userId) ===
+            Number(req.session.usuarioId);
+
+        if (!coordenador && !donoDaReserva) {
+            return res.status(403).json({
+                sucesso: false,
+                mensagem: "Você só pode cancelar suas próprias reservas."
+            });
+        }
+
+        const sala = await Room.findByPk(reserva.roomId);
+
+        await reserva.update({
+            status: "cancelada"
+        });
+
+        try {
+            await registrarAtividade({
+                userId: req.session.usuarioId,
+                action: "RESERVA_CANCELADA",
+                description:
+                    `${req.session.usuario} cancelou a reserva da sala ${sala ? sala.name : reserva.roomId}, feita por ${reserva.userName}.`,
+                entityType: "Reservation",
+                entityId: reserva.id
+            });
+        } catch (erro) {
+            console.error("Erro ao registrar cancelamento:", erro);
+        }
+
+        res.json({
+            sucesso: true,
+            mensagem: "Reserva cancelada com sucesso."
+        });
+
+    } catch (erro) {
+        console.error("Erro ao cancelar reserva:", erro);
+
+        res.status(500).json({
+            sucesso: false,
+            mensagem: "Erro ao cancelar reserva."
+        });
+    }
 });
 
-app.get("/historico", verificarLogin, async (req, res) => {
+app.get("/horarios", verificarLoginAPI, async (req, res) => {
+    try {
+        const horarios = await Reservation.findAll({
+            include: [
+                {
+                    model: Room,
+                    attributes: ["id", "name", "type"]
+                },
+                {
+                    model: Usuario,
+                    attributes: ["id", "nome"],
+                    required: false
+                }
+            ],
+            order: [["startTime", "DESC"]]
+        });
+
+        res.json(horarios);
+
+    } catch (erro) {
+        console.error("Erro ao buscar horários:", erro);
+
+        res.status(500).json({
+            sucesso: false,
+            mensagem: "Erro ao buscar horários."
+        });
+    }
+});
+
+app.get("/historico", verificarLoginAPI, async (req, res) => {
     try {
         const historico = await ActivityLog.findAll({
             where: req.session.tipo === "coordenador"
@@ -742,7 +982,8 @@ app.get("/historico", verificarLogin, async (req, res) => {
                 : { userId: req.session.usuarioId },
             include: [{
                 model: Usuario,
-                attributes: ["nome", "email"]
+                attributes: ["nome", "email"],
+                required: false
             }],
             order: [["occurredAt", "DESC"]]
         });
@@ -750,19 +991,39 @@ app.get("/historico", verificarLogin, async (req, res) => {
         res.json(historico);
 
     } catch (erro) {
-        console.error(erro);
-        res.status(500).send("Erro ao consultar histórico.");
+        console.error("Erro ao consultar histórico:", erro);
+
+        res.status(500).json({
+            sucesso: false,
+            mensagem: "Erro ao consultar histórico."
+        });
     }
 });
 
-app.get("/batata", (req, res) => {
-    res.sendFile(__dirname + "/public/batata.html");
+app.get("/batata", verificarLogin, (req, res) => {
+    res.sendFile(path.join(__dirname, "public", "batata.html"));
 });
 
 app.use((req, res) => {
     res.status(404).send("Página não encontrada.");
 });
 
-app.listen(3000, () => {
-    console.log("Servidor rodando em http://localhost:3000");
-});
+async function iniciarServidor() {
+    try {
+        await sequelize.authenticate();
+        await sequelize.sync();
+
+        console.log("Conexão com Supabase realizada!");
+        console.log("Modelos sincronizados!");
+
+        app.listen(3000, () => {
+            console.log("Servidor rodando em http://localhost:3000");
+        });
+
+    } catch (erro) {
+        console.error("Erro ao iniciar o servidor:", erro);
+        process.exit(1);
+    }
+}
+
+iniciarServidor();

@@ -1,39 +1,78 @@
-
 <h1>Escolher horário</h1>
 
-<form id="form">
+<form id="form" class="pure-form pure-form-stacked">
+
+    <label for="data">Data da reserva</label>
+    <input
+        class="pure-input-1"
+        type="date"
+        id="data"
+        required
+    >
 
     <label for="inicio">Horário de início</label>
     <input
+        class="pure-input-1"
         type="time"
         id="inicio"
         name="inicio"
-        required>
+        required
+    >
 
     <label for="fim">Horário de término</label>
     <input
+        class="pure-input-1"
         type="time"
         id="fim"
         name="fim"
-        required>
+        required
+    >
 
-    <button type="submit">Continuar</button>
+    <button type="submit" class="pure-button pure-button-primary">
+        Continuar
+    </button>
 
 </form>
 
+<p id="mensagem" role="alert"></p>
+
 <script>
+const dataInput = document.getElementById("data");
+const hoje = new Date();
+const ano = hoje.getFullYear();
+const mes = String(hoje.getMonth() + 1).padStart(2, "0");
+const dia = String(hoje.getDate()).padStart(2, "0");
+const dataHoje = `${ano}-${mes}-${dia}`;
+
+dataInput.min = dataHoje;
+dataInput.value = dataHoje;
+
 document.getElementById("form").addEventListener("submit", async (e) => {
-  e.preventDefault();
+    e.preventDefault();
 
-  const inicio = document.getElementById("inicio").value;
-  const fim = document.getElementById("fim").value;
+    const data = dataInput.value;
+    const inicio = document.getElementById("inicio").value;
+    const fim = document.getElementById("fim").value;
 
-  await fetch("/sessao/horario", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ inicio, fim })
-  });
+    try {
+        const resposta = await fetch("/sessao/horario", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ data, inicio, fim })
+        });
+        const resultado = await resposta.json();
 
-  window.location.href = "/batata.html";
+        if (!resposta.ok) {
+            document.getElementById("mensagem").textContent =
+                resultado.mensagem || "Não foi possível salvar o horário.";
+            return;
+        }
+
+        window.location.href = "/batata.html";
+    } catch (erro) {
+        console.error("Erro ao salvar horário:", erro);
+        document.getElementById("mensagem").textContent =
+            "Não foi possível salvar o horário. Tente novamente.";
+    }
 });
 </script>

@@ -1,35 +1,57 @@
-<h1>Cadastro de Horário</h1>
+ <h1>Cadastro de Horário</h1>
 
-<form id="form">
-<label for="objetivo">Finalidade</label>
-<input type="text" id="objetivo" required>
+<form id="form" class="pure-form pure-form-stacked">
 
-<label for="inicio">Início</label>
-<input type="time" id="inicio" required>
+    <label for="objetivo">Finalidade</label>
+    <input class="pure-input-1" type="text" id="objetivo" required>
 
-<label for="fim">Fim</label>
-<input type="time" id="fim" required>
+    <label for="data">Data da reserva</label>
+    <input class="pure-input-1" type="date" id="data" required>
 
-<label for="observacao">Observações</label>
-<textarea id="observacao"></textarea>
+    <label for="inicio">Início</label>
+    <input class="pure-input-1" type="time" id="inicio" required>
 
-<button type="submit">Salvar horário</button>
+    <label for="fim">Fim</label>
+    <input class="pure-input-1" type="time" id="fim" required>
+
+    <label for="observacao">Observações</label>
+    <textarea class="pure-input-1" id="observacao"></textarea>
+
+    <button type="submit" class="pure-button pure-button-primary">
+        Salvar horário
+    </button>
 </form>
 
 <script>
+const dataInput = document.getElementById("data");
+
+const hoje = new Date();
+const ano = hoje.getFullYear();
+const mes = String(hoje.getMonth() + 1).padStart(2, "0");
+const dia = String(hoje.getDate()).padStart(2, "0");
+
+dataInput.min = `${ano}-${mes}-${dia}`;
+dataInput.value = `${ano}-${mes}-${dia}`;
+
 document.getElementById("form").addEventListener("submit", async (e) => {
     e.preventDefault();
 
     const objetivo = document.getElementById("objetivo").value;
+    const data = dataInput.value;
     const inicio = document.getElementById("inicio").value;
     const fim = document.getElementById("fim").value;
     const observacao = document.getElementById("observacao").value;
 
-    await fetch("/sessao/horario", {
+    const resposta = await fetch("/sessao/horario", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ inicio, fim })
+        body: JSON.stringify({ objetivo, data, inicio, fim, observacao })
     });
+
+    if (!resposta.ok) {
+        alert(await resposta.text());
+        return;
+    }
 
     window.location.href = "/batata.html";
 });

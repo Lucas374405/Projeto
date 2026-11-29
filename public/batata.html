@@ -22,6 +22,8 @@
 
             <h2 id="titulo-salas">Salas disponíveis</h2>
 
+            <p id="horarioSelecionado"></p>
+
             <div
                 id="salas"
                 class="container"
@@ -47,13 +49,32 @@
                 Meu Perfil
             </button>
 
-            <button type="button" onclick="window.location.href='/horario'">
+            <button
+                type="button"
+                onclick="window.location.href='/horario'">
                 Alterar horário
+            </button>
+
+            <button
+                type="button"
+                onclick="window.location.href='/historico'">
+                Histórico
+            </button>
+
+            <button
+                type="button"
+                onclick="logout()">
+                Sair
             </button>
 
         </nav>
 
-        <p id="mensagem" class="mensagem" role="status" aria-live="polite"></p>
+        <p
+            id="mensagem"
+            class="mensagem"
+            role="status"
+            aria-live="polite">
+        </p>
 
     </main>
 
@@ -64,8 +85,13 @@
         }
 
         let usuario = "";
+        let usuarioId = null;
+        let tipo = "";
+        let data = "";
         let inicio = "";
         let fim = "";
+        let objetivo = "";
+        let observacao = "";
 
         async function carregarSessao() {
 
@@ -75,31 +101,89 @@
 
                 if (!resposta.ok) {
                     location.href = "/login";
-                    return;
+                    return false;
                 }
 
                 const dados = await resposta.json();
 
                 usuario = dados.usuario;
+                usuarioId = dados.usuarioId;
+                tipo = dados.tipo;
+                data = dados.data;
                 inicio = dados.inicio;
                 fim = dados.fim;
+                objetivo = dados.objetivo;
+                observacao = dados.observacao;
 
-                const botaoGerenciar = document.getElementById("btnGerenciar");
+                const botaoGerenciar =
+                    document.getElementById("btnGerenciar");
 
-                if (dados.tipo === "coordenador") {
+                if (tipo === "coordenador") {
                     botaoGerenciar.hidden = false;
                 }
 
-            } catch {
+                const horarioSelecionado =
+                    document.getElementById("horarioSelecionado");
 
+                if (data && inicio && fim) {
+
+                    const dataFormatada =
+                        data.split("-").reverse().join("/");
+
+                    horarioSelecionado.textContent =
+                        `Data: ${dataFormatada} | Horário: ${inicio} às ${fim}`;
+
+                } else {
+
+                    horarioSelecionado.textContent =
+                        "Selecione uma data e um horário para reservar.";
+
+                }
+
+                return true;
+
+            } catch (erro) {
+
+                console.error(erro);
                 location.href = "/login";
+                return false;
 
             }
         }
 
         function mostrarMensagem(texto) {
-            const mensagem = document.getElementById("mensagem");
-            mensagem.textContent = texto;
+
+            document.getElementById("mensagem").textContent = texto;
+
+        }
+
+        function formatarData(dataHora) {
+
+            if (!dataHora) return "";
+
+            return new Date(dataHora).toLocaleString("pt-BR", {
+                dateStyle: "short",
+                timeStyle: "short"
+            });
+
+        }
+
+        function reservaSobrepoeHorario(reserva) {
+
+            if (!data || !inicio || !fim) return false;
+
+            const inicioReserva = new Date(reserva.startTime);
+            const fimReserva = new Date(reserva.endTime);
+            const inicioEscolhido =
+                new Date(`${data}T${inicio}:00-03:00`);
+            const fimEscolhido =
+                new Date(`${data}T${fim}:00-03:00`);
+
+            return (
+                inicioReserva < fimEscolhido &&
+                fimReserva > inicioEscolhido
+            );
+
         }
 
         async function carregarSalas() {
@@ -113,10 +197,17 @@
                 const resposta = await fetch("/salas");
 
                 if (!resposta.ok) {
-                    throw new Error("Erro ao carregar salas");
+                    throw new Error("Erro ao carregar salas.");
                 }
 
                 const salas = await resposta.json();
+                const usuarioJaReservou =
+                    salas.some(sala =>
+                        (sala.Reservations || []).some(reserva =>
+                            Number(reserva.userId) === Number(usuarioId) &&
+                            new Date(reserva.endTime) > new Date()
+                        )
+                    );
 
                 container.innerHTML = "";
 
@@ -126,54 +217,112 @@
 
                     card.className = "card";
 
-                    const status = sala.usuario
-                        ? "Ocupada"
-                        : "Disponível";
+                    const reservas = sala.Reservations || [];
+                    const reservaAtual =
+                        reservas.find(reservaSobrepoeHorario);
 
-                    card.innerHTML = `
+                    const titulo = document.createElement("h3");
+                    titulo.textContent = sala.name;
 
-                        <h3>${sala.nome}</h3>
+                    const tipoSala = document.createElement("p");
+                    tipoSala.textContent =
+                        `Tipo: ${sala.type === "laboratorio" ? "Laboratório" : "Sala"}`;
 
-                        <p>
-                            <strong>Status:</strong>
-                            ${status}
-                        </p>
+                    card.appendChild(titulo);
+                    card.appendChild(tipoSala);
 
-                        <p>
-                            <strong>Usuário:</strong>
-                            ${sala.usuario || "Nenhum usuário"}
-                        </p>
+                    if (sala.block) {
 
-                        <p>
-                            <strong>Até:</strong>
-                            ${sala.horario || "Nenhum horário definido"}
-                        </p>
-
-                    `;
-
-                    const botao = document.createElement("button");
-
-                    botao.type = "button";
-
-                    if (sala.usuario) {
-
-                        botao.textContent = "Liberar sala";
-
-                        botao.addEventListener("click", () => {
-                            liberar(sala.id);
-                        });
-
-                    } else {
-
-                        botao.textContent = "Reservar sala";
-
-                        botao.addEventListener("click", () => {
-                            reservar(sala.id, sala.nome);
-                        });
+                        const bloco = document.createElement("p");
+                        bloco.textContent = `Bloco: ${sala.block}`;
+                        card.appendChild(bloco);
 
                     }
 
-                    card.appendChild(botao);
+                    if (sala.capacity) {
+
+                        const capacidade = document.createElement("p");
+                        capacidade.textContent =
+                            `Capacidade: ${sala.capacity}`;
+                        card.appendChild(capacidade);
+
+                    }
+
+                    if (reservas.length > 0) {
+                        const tituloHorarios =
+                            document.createElement("h4");
+                        tituloHorarios.textContent =
+                            "Horários reservados";
+                        card.appendChild(tituloHorarios);
+
+                        const listaHorarios =
+                            document.createElement("ul");
+
+                        reservas.forEach(reserva => {
+                            const item = document.createElement("li");
+                            const nomeUsuario =
+                                reserva.userName ||
+                                (reserva.Usuario && reserva.Usuario.nome) ||
+                                "Usuário não identificado";
+
+                            item.append(
+                                `${formatarData(reserva.startTime)} até ${formatarData(reserva.endTime)} — Reservada por ${nomeUsuario}`
+                            );
+
+                            if (
+                                tipo === "coordenador" ||
+                                Number(reserva.userId) === Number(usuarioId)
+                            ) {
+                                const botaoCancelar =
+                                    document.createElement("button");
+                                botaoCancelar.type = "button";
+                                botaoCancelar.textContent =
+                                    "Cancelar reserva";
+                                botaoCancelar.addEventListener("click", () => {
+                                    liberar(reserva.id);
+                                });
+                                item.append(" ", botaoCancelar);
+                            }
+
+                            listaHorarios.appendChild(item);
+                        });
+
+                        card.appendChild(listaHorarios);
+                    }
+
+                    const status = document.createElement("p");
+
+                    if (reservaAtual) {
+
+                        status.textContent =
+                            "Status: Ocupada no horário selecionado";
+                        card.appendChild(status);
+
+                    } else {
+
+                        status.textContent = "Status: Disponível";
+
+                        card.appendChild(status);
+
+                        const botao = document.createElement("button");
+
+                        botao.type = "button";
+                        botao.className = "botao-reservar";
+
+                        if (usuarioJaReservou) {
+                            botao.disabled = true;
+                            botao.textContent =
+                                "Você já possui uma reserva ativa";
+                        } else {
+                            botao.textContent = "Reservar sala";
+
+                            botao.addEventListener("click", () => {
+                                reservar(sala.id, sala.name);
+                            });
+                        }
+
+                        card.appendChild(botao);
+                    }
 
                     container.appendChild(card);
 
@@ -181,8 +330,9 @@
 
                 mostrarMensagem("Lista de salas atualizada.");
 
-            } catch {
+            } catch (erro) {
 
+                console.error(erro);
                 mostrarMensagem("Não foi possível carregar as salas.");
 
             } finally {
@@ -190,9 +340,26 @@
                 container.setAttribute("aria-busy", "false");
 
             }
+
         }
 
         async function reservar(id, nome) {
+
+            if (!data || !inicio || !fim) {
+
+                mostrarMensagem(
+                    "Selecione uma data e um horário antes de reservar."
+                );
+
+                return;
+
+            }
+
+            const botoesReserva =
+                Array.from(document.querySelectorAll(".botao-reservar"));
+            botoesReserva.forEach(botao => {
+                botao.disabled = true;
+            });
 
             try {
 
@@ -206,51 +373,55 @@
 
                     body: JSON.stringify({
                         id,
-                        usuario,
-                        inicio,
-                        fim
+                        purpose: objetivo,
+                        notes: observacao
                     })
 
                 });
+
+                const resultado = await resposta.json();
 
                 if (!resposta.ok) {
 
-                    mostrarMensagem(await resposta.text());
+                    if (resposta.status === 409) {
+                        await carregarSalas();
+                    }
 
+                    mostrarMensagem(
+                        resultado.mensagem || "Não foi possível reservar a sala."
+                    );
                     return;
+
                 }
 
-                await fetch("/horarios", {
+                mostrarMensagem(
+                    `A sala ${nome} foi reservada com sucesso.`
+                );
 
-                    method: "POST",
+                await carregarSalas();
 
-                    headers: {
-                        "Content-Type": "application/json"
-                    },
+            } catch (erro) {
 
-                    body: JSON.stringify({
-                        usuario,
-                        sala: nome,
-                        inicio,
-                        fim,
-                        objetivo: "Reserva de sala",
-                        observacao: ""
-                    })
-
-                });
-
-                mostrarMensagem(`A sala ${nome} foi reservada.`);
-
-                carregarSalas();
-
-            } catch {
-
+                console.error(erro);
                 mostrarMensagem("Erro ao reservar sala.");
 
+            } finally {
+
+                botoesReserva.forEach(botao => {
+                    botao.disabled = false;
+                });
+
             }
+
         }
 
         async function liberar(id) {
+
+            const confirmar = window.confirm(
+                "Deseja realmente cancelar esta reserva?"
+            );
+
+            if (!confirmar) return;
 
             try {
 
@@ -269,24 +440,51 @@
                 if (!resposta.ok) {
 
                     mostrarMensagem(await resposta.text());
-
                     return;
+
                 }
 
-                mostrarMensagem("Sala liberada com sucesso.");
+                mostrarMensagem("Reserva cancelada com sucesso.");
 
-                carregarSalas();
+                await carregarSalas();
 
-            } catch {
+            } catch (erro) {
 
-                mostrarMensagem("Erro ao liberar sala.");
+                console.error(erro);
+                mostrarMensagem("Erro ao cancelar reserva.");
 
             }
+
+        }
+
+        async function logout() {
+
+            try {
+
+                const resposta = await fetch("/logout", {
+                    method: "POST"
+                });
+
+                if (resposta.ok) {
+                    window.location.href = "/login";
+                } else {
+                    mostrarMensagem("Erro ao sair da conta.");
+                }
+
+            } catch (erro) {
+
+                console.error(erro);
+                mostrarMensagem("Erro ao sair da conta.");
+
+            }
+
         }
 
         (async () => {
 
-            await carregarSessao();
+            const sessaoValida = await carregarSessao();
+
+            if (!sessaoValida) return;
 
             await carregarSalas();
 
