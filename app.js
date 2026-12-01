@@ -107,7 +107,6 @@ app.set("views", path.join(__dirname, "views"));
 
 app.use(express.urlencoded({ extended: true }));
 app.use(express.json());
-app.use(express.static(path.join(__dirname, "public")));
 
 app.use(session({
     secret: process.env.SESSION_SECRET ||
@@ -122,6 +121,12 @@ app.use(session({
     }
 }));
 
+app.get("/batata.html", verificarLogin, (req, res) => {
+    res.sendFile(path.join(__dirname, "public", "batata.html"));
+});
+
+app.use(express.static(path.join(__dirname, "public")));
+
 app.get("/", (req, res) => {
     res.render("login");
 });
@@ -131,19 +136,29 @@ app.get("/login", (req, res) => {
 });
 
 app.get("/cadastro", (req, res) => {
-    res.render("cadastrarUsuario");
+    res.render("cadastrarUsuario", {
+        podeEscolherTipo: req.session.tipo === "coordenador"
+    });
 });
 
 app.post("/usuarios", async (req, res) => {
     try {
-        const { nome, idade, senha, tipo } = req.body;
+        const { nome, idade, senha } = req.body;
         const email = String(req.body.email || "").trim().toLowerCase();
+        const coordenadorLogado =
+            req.session.tipo === "coordenador";
+        const tipo = coordenadorLogado
+            ? req.body.tipo
+            : "professor";
 
-        if (!nome || !email || !idade || !senha || !tipo) {
+        if (!nome || !email || !idade || !senha) {
             return res.status(400).send("Preencha todos os campos.");
         }
 
-        if (!["professor", "coordenador"].includes(tipo)) {
+        if (
+            coordenadorLogado &&
+            !["professor", "coordenador"].includes(tipo)
+        ) {
             return res.status(400).send("Tipo de usuário inválido.");
         }
 
@@ -154,23 +169,6 @@ app.post("/usuarios", async (req, res) => {
         if (String(senha).length < 8) {
             return res.status(400).send(
                 "A senha deve ter pelo menos 8 caracteres."
-            );
-        }
-
-        const totalCoordenadores = await Usuario.count({
-            where: { tipo: "coordenador" }
-        });
-
-        const coordenadorLogado =
-            req.session.tipo === "coordenador";
-
-        if (
-            tipo === "coordenador" &&
-            totalCoordenadores > 0 &&
-            !coordenadorLogado
-        ) {
-            return res.status(403).send(
-                "Somente um coordenador pode cadastrar outro coordenador."
             );
         }
 
@@ -1003,6 +1001,12 @@ app.get("/historico", verificarLoginAPI, async (req, res) => {
 app.get("/batata", verificarLogin, (req, res) => {
     res.sendFile(path.join(__dirname, "public", "batata.html"));
 });
+
+app.use(
+    "/react",
+    verificarLogin,
+    express.static(path.join(__dirname, "frontend", "dist"))
+);
 
 app.use((req, res) => {
     res.status(404).send("Página não encontrada.");

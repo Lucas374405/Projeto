@@ -82,6 +82,18 @@ outline: 4px solid #000000;
 outline-offset: 3px;
 }
 
+nav button {
+border: 2px solid #003f8f;
+border-radius: 8px;
+background: #005fcc;
+color: #ffffff;
+font-weight: bold;
+}
+
+nav button:hover {
+background: #003f8f;
+}
+
 @media (prefers-reduced-motion: reduce) {
 *,
 *::before,

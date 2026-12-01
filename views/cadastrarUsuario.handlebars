@@ -57,6 +57,7 @@
                 >
             </div>
 
+            {{#if podeEscolherTipo}}
             <div class="form-group">
                 <label for="tipo">Tipo de usuário</label>
                 <select
@@ -69,6 +70,7 @@
                     <option value="coordenador">Coordenador</option>
                 </select>
             </div>
+            {{/if}}
 
             <button type="submit" class="pure-button pure-button-primary btn-cadastrar">
                 Criar conta
