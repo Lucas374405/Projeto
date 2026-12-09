@@ -45,14 +45,6 @@
 
             <button
                 type="button"
-                id="btnCadastrarUsuario"
-                onclick="window.location.href='/cadastro'"
-                hidden>
-                Cadastrar usuário
-            </button>
-
-            <button
-                type="button"
                 onclick="window.location.href='/perfil'">
                 Meu Perfil
             </button>
@@ -132,12 +124,9 @@
 
                 const botaoGerenciar =
                     document.getElementById("btnGerenciar");
-                const botaoCadastrarUsuario =
-                    document.getElementById("btnCadastrarUsuario");
 
                 if (tipo === "coordenador") {
                     botaoGerenciar.hidden = false;
-                    botaoCadastrarUsuario.hidden = false;
                 }
 
                 const horarioSelecionado =
