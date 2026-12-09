@@ -81,8 +81,7 @@ async function migrar() {
                     id: perfil.id,
                     userId: perfil.userId,
                     telefone: perfil.telefone,
-                    areaAtuacao: perfil.setor,
-                    matricula: perfil.matricula
+                    areaAtuacao: perfil.setor
                 })),
                 {
                     ignoreDuplicates: true,

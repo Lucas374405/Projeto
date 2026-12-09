@@ -20,10 +20,6 @@ const Profile = sequelize.define('Profile', {
         type: DataTypes.STRING,
         allowNull: true,
         field: 'setor'
-    },
-    matricula: {
-        type: DataTypes.STRING,
-        allowNull: true
     }
 }, {
     tableName: 'profiles',

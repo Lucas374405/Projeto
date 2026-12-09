@@ -1,4 +1,3 @@
-
 const express = require("express");
 const path = require("path");
 const crypto = require("crypto");
@@ -6,9 +5,6 @@ const { engine } = require("express-handlebars");
 const session = require("express-session");
 const bcrypt = require("bcryptjs");
 const {
-    fn,
-    col,
-    where,
     Op
 } = require("sequelize");
 
@@ -22,6 +18,7 @@ const {
     Reservation
 } = require("./models");
 
+const passport = require("./config/passport");
 const registrarAtividade = require("./services/activityLog");
 
 const {
@@ -32,7 +29,7 @@ const {
 const app = express();
 
 function verificarLoginAPI(req, res, next) {
-    if (!req.session || !req.session.usuarioId) {
+    if (!req.isAuthenticated()) {
         return res.status(401).json({
             sucesso: false,
             mensagem: "Sua sessão expirou. Faça login novamente.",
@@ -121,6 +118,9 @@ app.use(session({
     }
 }));
 
+app.use(passport.initialize());
+app.use(passport.session());
+
 app.get("/batata.html", verificarLogin, (req, res) => {
     res.sendFile(path.join(__dirname, "public", "batata.html"));
 });
@@ -137,7 +137,9 @@ app.get("/login", (req, res) => {
 
 app.get("/cadastro", (req, res) => {
     res.render("cadastrarUsuario", {
-        podeEscolherTipo: req.session.tipo === "coordenador"
+        podeEscolherTipo:
+            req.isAuthenticated() &&
+            req.user.tipo === "coordenador"
     });
 });
 
@@ -146,7 +148,8 @@ app.post("/usuarios", async (req, res) => {
         const { nome, idade, senha } = req.body;
         const email = String(req.body.email || "").trim().toLowerCase();
         const coordenadorLogado =
-            req.session.tipo === "coordenador";
+            req.isAuthenticated() &&
+            req.user.tipo === "coordenador";
         const tipo = coordenadorLogado
             ? req.body.tipo
             : "professor";
@@ -210,18 +213,26 @@ app.post("/usuarios", async (req, res) => {
             return res.redirect("/usuarios");
         }
 
-        req.session.usuario = usuario.nome;
-        req.session.usuarioId = usuario.id;
-        req.session.tipo = usuario.tipo;
-
-        req.session.save(erro => {
+        req.logIn(usuario, erro => {
             if (erro) {
+                console.error("Erro ao autenticar novo usuário:", erro);
                 return res.status(500).send(
                     "Erro ao iniciar sessão."
                 );
             }
 
-            res.redirect("/horario");
+            req.session.usuario = usuario.nome;
+            req.session.usuarioId = usuario.id;
+
+            req.session.save(erroSalvar => {
+                if (erroSalvar) {
+                    return res.status(500).send(
+                        "Erro ao iniciar sessão."
+                    );
+                }
+
+                res.redirect("/horario");
+            });
         });
 
     } catch (erro) {
@@ -238,8 +249,7 @@ app.get("/usuarios", verificarCoordenador, async (req, res) => {
                 model: Profile,
                 attributes: [
                     "telefone",
-                    "areaAtuacao",
-                    "matricula"
+                    "areaAtuacao"
                 ]
             }],
             order: [["nome", "ASC"]]
@@ -482,43 +492,28 @@ app.post("/usuarios/alterar-tipo/:id", verificarCoordenador, async (req, res) =>
     }
 });
 
-app.post("/login", async (req, res) => {
-    try {
-        const email = String(req.body.email || "").trim().toLowerCase();
-        const senha = req.body.senha;
-
-        if (!email || !senha) {
-            return res.status(400).send(
-                "Informe o e-mail e a senha."
-            );
-        }
-
-        const usuario = await Usuario.findOne({
-            where: where(
-                fn("LOWER", fn("TRIM", col("email"))),
-                email
-            )
-        });
-
-        if (!usuario || !usuario.ativo || !usuario.senha) {
-            return res.status(401).send(
-                "E-mail ou senha inválidos."
-            );
-        }
-
-        const senhaValida = await bcrypt.compare(
-            senha,
-            usuario.senha
+app.post("/login", (req, res, next) => {
+    if (!req.body.email || !req.body.senha) {
+        return res.status(400).send(
+            "Informe o e-mail e a senha."
         );
+    }
 
-        if (!senhaValida) {
+    passport.authenticate("local", (erro, usuario) => {
+        if (erro) {
+            console.error("Erro no login:", erro);
+            return res.status(500).send("Erro ao realizar login.");
+        }
+
+        if (!usuario) {
             return res.status(401).send(
                 "E-mail ou senha inválidos."
             );
         }
 
-        req.session.regenerate(erro => {
-            if (erro) {
+        req.logIn(usuario, erroLogin => {
+            if (erroLogin) {
+                console.error("Erro ao iniciar sessão:", erroLogin);
                 return res.status(500).send(
                     "Erro ao iniciar sessão."
                 );
@@ -526,7 +521,6 @@ app.post("/login", async (req, res) => {
 
             req.session.usuario = usuario.nome;
             req.session.usuarioId = usuario.id;
-            req.session.tipo = usuario.tipo;
 
             req.session.save(erroSalvar => {
                 if (erroSalvar) {
@@ -538,22 +532,26 @@ app.post("/login", async (req, res) => {
                 res.redirect("/horario");
             });
         });
-
-    } catch (erro) {
-        console.error("Erro no login:", erro);
-        res.status(500).send("Erro ao realizar login.");
-    }
+    })(req, res, next);
 });
 
 app.post("/logout", (req, res) => {
-    req.session.destroy(erro => {
+    req.logout(erro => {
         if (erro) {
             return res.status(500).send(
                 "Erro ao encerrar sessão."
             );
         }
 
-        res.redirect("/login");
+        req.session.destroy(erroDestroy => {
+            if (erroDestroy) {
+                return res.status(500).send(
+                    "Erro ao encerrar sessão."
+                );
+            }
+
+            res.redirect("/login");
+        });
     });
 });
 
@@ -595,8 +593,7 @@ app.post("/perfil", verificarLogin, async (req, res) => {
 
         await perfil.update({
             telefone: req.body.telefone,
-            areaAtuacao: req.body.areaAtuacao,
-            matricula: req.body.matricula
+            areaAtuacao: req.body.areaAtuacao
         });
 
         res.redirect(303, "/perfil");
@@ -669,7 +666,7 @@ app.get("/sessao", verificarLoginAPI, (req, res) => {
     res.json({
         usuario: req.session.usuario,
         usuarioId: req.session.usuarioId,
-        tipo: req.session.tipo,
+        tipo: req.user.tipo,
         data: req.session.data,
         inicio: req.session.inicio,
         fim: req.session.fim,
@@ -783,24 +780,27 @@ app.post("/reservar", verificarLoginAPI, async (req, res) => {
             });
         }
 
-        const reservaExistente = await Reservation.findOne({
+        const reservaDoUsuarioNoPeriodo = await Reservation.findOne({
             where: {
                 userId: req.session.usuarioId,
                 status: "ativa",
+                startTime: {
+                    [Op.lt]: fimReserva
+                },
                 endTime: {
-                    [Op.gt]: new Date()
+                    [Op.gt]: inicioReserva
                 }
             },
             transaction
         });
 
-        if (reservaExistente) {
+        if (reservaDoUsuarioNoPeriodo) {
             await transaction.rollback();
             transaction = null;
 
             return res.status(409).json({
                 sucesso: false,
-                mensagem: "Você já possui uma reserva futura ativa. Cancele-a ou aguarde o término antes de reservar outra."
+                mensagem: "Você já possui uma reserva em outro espaço nesse horário."
             });
         }
 
@@ -896,7 +896,7 @@ app.post("/liberar", verificarLoginAPI, async (req, res) => {
         }
 
         const coordenador =
-            req.session.tipo === "coordenador";
+            req.user.tipo === "coordenador";
 
         const donoDaReserva =
             Number(reserva.userId) ===
@@ -975,7 +975,7 @@ app.get("/horarios", verificarLoginAPI, async (req, res) => {
 app.get("/historico", verificarLoginAPI, async (req, res) => {
     try {
         const historico = await ActivityLog.findAll({
-            where: req.session.tipo === "coordenador"
+            where: req.user.tipo === "coordenador"
                 ? {}
                 : { userId: req.session.usuarioId },
             include: [{

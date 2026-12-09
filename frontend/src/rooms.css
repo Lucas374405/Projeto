@@ -40,6 +40,7 @@ body {
 .rooms-navigation {
   display: flex;
   justify-content: flex-end;
+  flex-wrap: wrap;
   gap: 10px;
   padding: 20px 0;
 }
@@ -54,15 +55,59 @@ body {
   background: #005fcc;
   color: #fff;
   font-weight: bold;
+  text-decoration: none;
 }
 
 .rooms-navigation .pure-button:hover {
   background: #003f8f;
 }
 
-.rooms-count {
+.rooms-navigation button:disabled {
+  cursor: wait;
+  opacity: 0.7;
+}
+
+.rooms-count,
+.rooms-results {
   margin: 8px 0 16px;
   color: #222;
+}
+
+.rooms-filters {
+  display: grid;
+  grid-template-columns: minmax(220px, 1fr) minmax(180px, 260px);
+  gap: 16px;
+  margin: 0 0 18px;
+  border: 1px solid #d9e0ea;
+  border-radius: 10px;
+  padding: 16px;
+  background: #fff;
+}
+
+.rooms-field {
+  display: grid;
+  gap: 6px;
+  color: #26384f;
+  font-size: 0.9rem;
+  font-weight: 600;
+}
+
+.rooms-field input,
+.rooms-field select {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 40px;
+  border: 1px solid #b9c7d8;
+  border-radius: 6px;
+  padding: 8px 10px;
+  background: #fff;
+  color: #111;
+}
+
+.rooms-field input:focus,
+.rooms-field select:focus {
+  border-color: #005fcc;
+  outline: 2px solid rgb(0 95 204 / 20%);
 }
 
 .rooms-grid {
@@ -140,5 +185,9 @@ body {
 
   .rooms-navigation {
     justify-content: flex-start;
+  }
+
+  .rooms-filters {
+    grid-template-columns: 1fr;
   }
 }

@@ -45,6 +45,14 @@
 
             <button
                 type="button"
+                id="btnCadastrarUsuario"
+                onclick="window.location.href='/cadastro'"
+                hidden>
+                Cadastrar usuário
+            </button>
+
+            <button
+                type="button"
                 onclick="window.location.href='/perfil'">
                 Meu Perfil
             </button>
@@ -124,9 +132,12 @@
 
                 const botaoGerenciar =
                     document.getElementById("btnGerenciar");
+                const botaoCadastrarUsuario =
+                    document.getElementById("btnCadastrarUsuario");
 
                 if (tipo === "coordenador") {
                     botaoGerenciar.hidden = false;
+                    botaoCadastrarUsuario.hidden = false;
                 }
 
                 const horarioSelecionado =
@@ -208,11 +219,11 @@
                 }
 
                 const salas = await resposta.json();
-                const usuarioJaReservou =
+                const usuarioJaReservouHorario =
                     salas.some(sala =>
                         (sala.Reservations || []).some(reserva =>
                             Number(reserva.userId) === Number(usuarioId) &&
-                            new Date(reserva.endTime) > new Date()
+                            reservaSobrepoeHorario(reserva)
                         )
                     );
 
@@ -305,6 +316,12 @@
                             "Status: Ocupada no horário selecionado";
                         card.appendChild(status);
 
+                    } else if (usuarioJaReservouHorario) {
+
+                        status.textContent =
+                            "Você já possui uma reserva nesse horário";
+                        card.appendChild(status);
+
                     } else {
 
                         status.textContent = "Status: Disponível";
@@ -315,18 +332,10 @@
 
                         botao.type = "button";
                         botao.className = "botao-reservar";
-
-                        if (usuarioJaReservou) {
-                            botao.disabled = true;
-                            botao.textContent =
-                                "Você já possui uma reserva ativa";
-                        } else {
-                            botao.textContent = "Reservar sala";
-
-                            botao.addEventListener("click", () => {
-                                reservar(sala.id, sala.name);
-                            });
-                        }
+                        botao.textContent = "Reservar sala";
+                        botao.addEventListener("click", () => {
+                            reservar(sala.id, sala.name);
+                        });
 
                         card.appendChild(botao);
                     }

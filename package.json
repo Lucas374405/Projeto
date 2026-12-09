@@ -5,6 +5,8 @@
     "express": "^5.3.0",
     "express-handlebars": "^8.0.2",
     "express-session": "^1.19.0",
+    "passport": "^0.7.0",
+    "passport-local": "^1.0.0",
     "pg": "^8.23.1",
     "pg-hstore": "^2.3.4",
     "purecss": "^3.1.0",

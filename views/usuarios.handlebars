@@ -3,6 +3,12 @@
 
     <h1>Gerenciamento de Usuários</h1>
 
+    <p>
+        <a href="/cadastro" class="pure-button pure-button-primary">
+            Cadastrar usuário
+        </a>
+    </p>
+
     <div class="tabela-wrapper">
         <table class="pure-table pure-table-bordered pure-table-striped tabela-usuarios">
             <thead>
@@ -13,7 +19,6 @@
                     <th>Tipo</th>
                     <th>Telefone</th>
                     <th>Área de atuação</th>
-                    <th>Matrícula</th>
                     <th>Alterar Tipo</th>
                     <th>Ações</th>
                 </tr>
@@ -38,14 +43,6 @@
                     <td>
                         {{#if Profile.areaAtuacao}}
                             {{Profile.areaAtuacao}}
-                        {{else}}
-                            Não informado
-                        {{/if}}
-                    </td>
-
-                    <td>
-                        {{#if Profile.matricula}}
-                            {{Profile.matricula}}
                         {{else}}
                             Não informado
                         {{/if}}

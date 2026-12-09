@@ -1,5 +1,5 @@
 function verificarLogin(req, res, next) {
-    if (!req.session.usuarioId) {
+    if (!req.isAuthenticated()) {
         return res.redirect("/login");
     }
 
@@ -7,11 +7,11 @@ function verificarLogin(req, res, next) {
 }
 
 function verificarCoordenador(req, res, next) {
-    if (!req.session.usuarioId) {
+    if (!req.isAuthenticated()) {
         return res.redirect("/login");
     }
 
-    if (req.session.tipo !== "coordenador") {
+    if (req.user.tipo !== "coordenador") {
         return res.status(403).send(
             "Acesso permitido somente à coordenação."
         );
