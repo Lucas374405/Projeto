@@ -1,5 +1,6 @@
 {
   "dependencies": {
+    "@vitejs/plugin-react": "^6.3.1",
     "bcryptjs": "^3.0.3",
     "dotenv": "^18.0.10",
     "express": "^5.3.0",
@@ -10,7 +11,10 @@
     "pg": "^8.23.1",
     "pg-hstore": "^2.3.4",
     "purecss": "^3.1.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
     "sequelize": "^6.37.8",
-    "sqlite3": "^6.0.1"
+    "sqlite3": "^6.0.1",
+    "vite": "^8.4.2"
   }
 }
