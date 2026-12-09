@@ -172,10 +172,7 @@ app.post("/usuarios", async (req, res) => {
         }
 
         const emailExistente = await Usuario.findOne({
-            where: where(
-                fn("LOWER", fn("TRIM", col("email"))),
-                email
-            )
+            where: { email }
         });
 
         if (emailExistente) {
